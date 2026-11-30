@@ -193,6 +193,8 @@ class PurePursuit(Node):
         self.lon = 0.0
         self.heading = 0.0
         self.speed = 0.0
+        self.gnss_valid = False
+        self.heading_valid = False
         self.gem_enable = False
         self.pacmod_enable = False
         self.brake_value = 0.0
@@ -208,11 +210,21 @@ class PurePursuit(Node):
         self.timer = self.create_timer(1.0 / self.rate_hz, self.control_loop)
 
     def gnss_callback(self, msg):
-        self.lat = msg.latitude
-        self.lon = msg.longitude
+        # Septentrio driver reports "do-not-use" values as NaN; never store them.
+        if math.isfinite(msg.latitude) and math.isfinite(msg.longitude):
+            self.lat = msg.latitude
+            self.lon = msg.longitude
+            self.gnss_valid = True
+        else:
+            self.gnss_valid = False
 
     def ins_callback(self, msg):
-        self.heading = msg.heading
+        # heading is NaN until the INS has a valid attitude solution
+        if math.isfinite(msg.heading):
+            self.heading = msg.heading
+            self.heading_valid = True
+        else:
+            self.heading_valid = False
 
     def speed_callback(self, msg):
         self.speed = self.speed_filter.get_data(msg.vehicle_speed)
@@ -331,8 +343,16 @@ class PurePursuit(Node):
     def control_loop(self):
         joy_enable = self.check_joystick_enable()
 
-        curr_x, curr_y, curr_yaw = self.get_gem_state()
-        self.publish_local_odom(curr_x, curr_y, curr_yaw)
+        state_valid = self.gnss_valid and self.heading_valid
+        if state_valid:
+            curr_x, curr_y, curr_yaw = self.get_gem_state()
+            self.publish_local_odom(curr_x, curr_y, curr_yaw)
+        else:
+            self.get_logger().warn(
+                f"Waiting for valid GNSS/INS (position valid: {self.gnss_valid}, "
+                f"heading valid: {self.heading_valid}) - controller will not drive",
+                throttle_duration_sec=2.0)
+            return
 
         if joy_enable == 1 and not self.pacmod_enable:
             # joystick enable when vehicle disbaled 
@@ -363,6 +383,14 @@ class PurePursuit(Node):
             
             self.global_pub.publish(self.global_cmd)
             self.get_logger().warn('Joystick Disabled, Pacmod disabled')
+
+        elif joy_enable != 0 and self.pacmod_enable and not state_valid:
+            # No trustworthy pose: never steer/accelerate on NaN. Hold the vehicle.
+            self.accel_cmd.command = 0.0
+            self.accel_pub.publish(self.accel_cmd)
+            self.brake_cmd.command = max(0.3, min(self.brake_value, 0.8))
+            self.brake_pub.publish(self.brake_cmd)
+            self.pid_speed.reset()
 
         elif joy_enable != 0 and self.pacmod_enable:
             # exceuate controller

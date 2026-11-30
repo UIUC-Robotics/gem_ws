@@ -49,6 +49,13 @@ def generate_launch_description():
     )
     zed_init = LaunchConfiguration('zed_init')
 
+    rviz = DeclareLaunchArgument(
+        'rviz',
+        default_value='true',
+        description='Set to true to launch RViz'
+    )
+    rviz_launch = LaunchConfiguration('rviz')
+
     ouster_ros_pkg_dir = get_package_share_directory('basic_launch')
     ouster_params_file = PathJoinSubstitution([
         ouster_ros_pkg_dir,
@@ -156,7 +163,8 @@ def generate_launch_description():
     rviz_display_launch = IncludeLaunchDescription(        
         PythonLaunchDescriptionSource([os.path.join(
             get_package_share_directory('basic_launch'), 'launch'),
-            '/rviz_display.launch.py'])
+            '/rviz_display.launch.py']),
+        condition=IfCondition(rviz_launch)
     )
     gnss_config=PathJoinSubstitution([
         get_package_share_directory('basic_launch'),
@@ -205,6 +213,7 @@ def generate_launch_description():
         vehicle_name_arg,
         init_gps_arg,
         init_zed_arg,
+        rviz,
         os_driver,
         os_sensor_configure_event,
         os_sensor_activate_event,

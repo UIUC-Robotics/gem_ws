@@ -20,8 +20,8 @@ stream_device:
 configure_rx: false
 
 login:
-  user: ""
-  password: ""
+  user: "user"
+  password: "password"
 
 osnma:
   mode: "loose"
@@ -156,6 +156,9 @@ ins_spatial_config:
     vsm_z: 0.0
 
 ins_initial_heading: auto
+
+# Vehicle application for INS motion constraints (FW >= 1.5, Reference Guide §2.7.2)
+ins_vehicle_application: "RoadVehicle" # car-like vehicle driving on roads
 
 ins_std_dev_mask:
   att_std_dev: 5.0
