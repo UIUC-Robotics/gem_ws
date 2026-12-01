@@ -25,7 +25,8 @@ class GEMRvizMarker(Node):
 
         # Subscriptions
         self.create_subscription(NavSatFix, '/navsatfix', self.gps_callback, 10)
-        self.create_subscription(INSNavGeod, '/insnavgeod', self.ins_callback, 10)
+        # NaN-free INSNavGeod republished by gnss_nan_filter (basic_launch/gnss.launch.py)
+        self.create_subscription(INSNavGeod, '/insnavgeod/filtered', self.ins_callback, 10)
         self.create_subscription(PVTGeodetic, '/pvtgeodetic', self.rtk_callback, 10)
         self.create_subscription(VehicleSpeedRpt, '/pacmod/vehicle_speed_rpt', self.speed_callback, 10)
         self.create_subscription(SystemRptFloat, '/pacmod/steering_rpt', self.steer_callback, 10)
@@ -39,11 +40,14 @@ class GEMRvizMarker(Node):
         self.rtk_status = "Disabled"
 
     def gps_callback(self, msg):
-        self.lat = round(msg.latitude, 6)
-        self.lon = round(msg.longitude, 6)
+        # Keep the last valid fix instead of displaying NaN.
+        if np.isfinite(msg.latitude) and np.isfinite(msg.longitude):
+            self.lat = round(msg.latitude, 6)
+            self.lon = round(msg.longitude, 6)
 
     def ins_callback(self, msg):
-        self.yaw = round(msg.heading, 2)
+        if np.isfinite(msg.heading):
+            self.yaw = round(msg.heading, 2)
 
     def rtk_callback(self, msg):
         if msg.mode == 4:

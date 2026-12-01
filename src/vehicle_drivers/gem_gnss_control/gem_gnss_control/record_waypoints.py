@@ -74,19 +74,24 @@ class WaypointRecorder(Node):
         self.num_recorded = 0
 
         self.create_subscription(NavSatFix, '/navsatfix', self.gnss_callback, 10)
-        self.create_subscription(INSNavGeod, '/insnavgeod', self.ins_callback, 10)
+        # NaN-free INSNavGeod republished by gnss_nan_filter (basic_launch/gnss.launch.py)
+        self.create_subscription(INSNavGeod, '/insnavgeod/filtered', self.ins_callback, 10)
 
         self.timer = self.create_timer(1.0 / rate_hz, self.record_loop)
 
         self.get_logger().info(f"Recording waypoints to: {self.output_path}")
-        self.get_logger().info("Waiting for /navsatfix and /insnavgeod...")
+        self.get_logger().info("Waiting for /navsatfix and /insnavgeod/filtered...")
 
     def gnss_callback(self, msg):
-        self.lat = msg.latitude
-        self.lon = msg.longitude
+        # Septentrio driver reports "do-not-use" values as NaN; keep the last valid fix.
+        if math.isfinite(msg.latitude) and math.isfinite(msg.longitude):
+            self.lat = msg.latitude
+            self.lon = msg.longitude
 
     def ins_callback(self, msg):
-        self.heading = msg.heading
+        # Already NaN-filtered upstream; check anyway so NaN never reaches the CSV.
+        if math.isfinite(msg.heading):
+            self.heading = msg.heading
 
     def to_local_xy(self, lon, lat):
         x, y, _ = pm.geodetic2enu(lat, lon, 0, self.olat, self.olon, 0)
