@@ -99,7 +99,10 @@ class PurePursuit(Node):
         self.declare_parameter('max_accel', 0.5)
         self.declare_parameter('waypoints_file', 'track.csv')
         self.declare_parameter('stop_distance', 2.0)
-        
+        # Max age (s) of the last valid GNSS fix / INS heading before the pose
+        # is considered lost and the vehicle is held with the brake.
+        self.declare_parameter('state_timeout', 0.5)
+
         ## E2-specific kick-start parameters
         # Static-friction "kick-start": a single high accel command isn't held
         # long enough (one 50ms tick before the next control_loop call
@@ -134,6 +137,7 @@ class PurePursuit(Node):
         self.olat = self.get_parameter('origin_lat').value
         self.olon = self.get_parameter('origin_lon').value
         self.stop_dist_threshold = self.get_parameter('stop_distance').value
+        self.state_timeout = float(self.get_parameter('state_timeout').value)
         self.kick_start_accel = self.get_parameter('kick_start_accel').value
         self.kick_start_duration = self.get_parameter('kick_start_duration').value
         self.kick_start_speed_threshold = self.get_parameter('kick_start_speed_threshold').value
@@ -155,7 +159,8 @@ class PurePursuit(Node):
 
         # Subscriptions
         self.create_subscription(NavSatFix, '/navsatfix', self.gnss_callback, 10)
-        self.create_subscription(INSNavGeod, '/insnavgeod', self.ins_callback, 10)
+        # NaN-free INSNavGeod republished by gnss_nan_filter (started in basic_launch/gnss.launch.py)
+        self.create_subscription(INSNavGeod, '/insnavgeod/filtered', self.ins_callback, 10)
         self.create_subscription(Bool, '/pacmod/enabled', self.enable_callback, 10)
         self.create_subscription(VehicleSpeedRpt, '/pacmod/vehicle_speed_rpt', self.speed_callback, 10)
         self.create_subscription(SystemRptFloat, '/pacmod/brake_rpt', self.brake_rpt_callback, 10)
@@ -193,8 +198,9 @@ class PurePursuit(Node):
         self.lon = 0.0
         self.heading = 0.0
         self.speed = 0.0
-        self.gnss_valid = False
-        self.heading_valid = False
+        # Time (s) of the last finite fix / heading; None until first one arrives.
+        self.last_gnss_time = None
+        self.last_heading_time = None
         self.gem_enable = False
         self.pacmod_enable = False
         self.brake_value = 0.0
@@ -209,22 +215,31 @@ class PurePursuit(Node):
 
         self.timer = self.create_timer(1.0 / self.rate_hz, self.control_loop)
 
+    def now_sec(self):
+        return self.get_clock().now().nanoseconds * 1e-9
+
     def gnss_callback(self, msg):
         # Septentrio driver reports "do-not-use" values as NaN; never store them.
+        # A single NaN frame does not invalidate the state - only a gap longer
+        # than state_timeout does (see state_is_valid).
         if math.isfinite(msg.latitude) and math.isfinite(msg.longitude):
             self.lat = msg.latitude
             self.lon = msg.longitude
-            self.gnss_valid = True
-        else:
-            self.gnss_valid = False
+            self.last_gnss_time = self.now_sec()
 
     def ins_callback(self, msg):
-        # heading is NaN until the INS has a valid attitude solution
+        # /insnavgeod/filtered is already NaN-free; check anyway as a safeguard.
         if math.isfinite(msg.heading):
             self.heading = msg.heading
-            self.heading_valid = True
-        else:
-            self.heading_valid = False
+            self.last_heading_time = self.now_sec()
+
+    def state_is_valid(self):
+        now = self.now_sec()
+        gnss_ok = (self.last_gnss_time is not None
+                   and now - self.last_gnss_time <= self.state_timeout)
+        heading_ok = (self.last_heading_time is not None
+                      and now - self.last_heading_time <= self.state_timeout)
+        return gnss_ok, heading_ok
 
     def speed_callback(self, msg):
         self.speed = self.speed_filter.get_data(msg.vehicle_speed)
@@ -343,16 +358,18 @@ class PurePursuit(Node):
     def control_loop(self):
         joy_enable = self.check_joystick_enable()
 
-        state_valid = self.gnss_valid and self.heading_valid
+        gnss_ok, heading_ok = self.state_is_valid()
+        state_valid = gnss_ok and heading_ok
         if state_valid:
             curr_x, curr_y, curr_yaw = self.get_gem_state()
             self.publish_local_odom(curr_x, curr_y, curr_yaw)
         else:
+            # Do NOT return here: the joystick enable/disable branches below
+            # must still run, and the "hold vehicle" branch must brake.
             self.get_logger().warn(
-                f"Waiting for valid GNSS/INS (position valid: {self.gnss_valid}, "
-                f"heading valid: {self.heading_valid}) - controller will not drive",
+                f"No valid GNSS/INS within {self.state_timeout:.2f}s (position valid: {gnss_ok}, "
+                f"heading valid: {heading_ok}) - controller will not drive",
                 throttle_duration_sec=2.0)
-            return
 
         if joy_enable == 1 and not self.pacmod_enable:
             # joystick enable when vehicle disbaled 
@@ -390,7 +407,10 @@ class PurePursuit(Node):
             self.accel_pub.publish(self.accel_cmd)
             self.brake_cmd.command = max(0.3, min(self.brake_value, 0.8))
             self.brake_pub.publish(self.brake_cmd)
+            self.steer_cmd.angular_position = 0.0
+            self.steer_pub.publish(self.steer_cmd)
             self.pid_speed.reset()
+            self.kick_start_active = False
 
         elif joy_enable != 0 and self.pacmod_enable:
             # exceuate controller
@@ -450,9 +470,9 @@ class PurePursuit(Node):
 
             # Shifting gear to drive if not already in drive
             if self.current_gear != 3:  # FORWARD
-                # Only shift if current brake is above 50%
-                self.get_logger().info(f"Attempting to shift to FORWARD. Current brake: {self.current_brake:.2f}. Press brake above 50% to proceed.")
-                if self.current_brake > 0.50:
+                # Only shift if current brake is above 70%
+                self.get_logger().info(f"Attempting to shift to FORWARD. Current brake: {self.current_brake:.2f}. Press brake above 70% to proceed.")
+                if self.current_brake > 0.70:
                     self.gear_cmd.command = 3  # FORWARD
                     self.gear_pub.publish(self.gear_cmd)
             

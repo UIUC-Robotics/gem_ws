@@ -29,6 +29,7 @@ setup(
             'pure_pursuit_test = gem_gnss_control.pure_pursuit_test:main',
             'joystick_command = gem_gnss_control.joystick_command:main',
             'record_waypoints = gem_gnss_control.record_waypoints:main',
+            'gnss_nan_filter = gem_gnss_control.gnss_nan_filter:main',
         ],
     },
 )

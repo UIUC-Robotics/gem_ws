@@ -51,4 +51,20 @@ def generate_launch_description():
         output='screen'
     )
 
-    return launch.LaunchDescription([arg_file_name, arg_file_path, container])
+    # Republishes /imu and /insnavgeod without NaN frames on
+    # /imu/filtered and /insnavgeod/filtered (same message types).
+    gnss_nan_filter = Node(
+        package='gem_gnss_control',
+        executable='gnss_nan_filter',
+        name='gnss_nan_filter',
+        output='screen',
+        parameters=[{
+            'imu_in_topic': '/imu',
+            'imu_out_topic': '/imu/filtered',
+            'insnavgeod_in_topic': '/insnavgeod',
+            'insnavgeod_out_topic': '/insnavgeod/filtered',
+            'stats_period': 5.0,
+        }],
+    )
+
+    return launch.LaunchDescription([arg_file_name, arg_file_path, container, gnss_nan_filter])

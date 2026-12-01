@@ -19,6 +19,7 @@
   <exec_depend>automotive_autonomy_msgs</exec_depend>
   <exec_depend>ros2_socketcan</exec_depend>
   <exec_depend>rviz_2d_overlay_plugins</exec_depend>
+  <exec_depend>gem_gnss_control</exec_depend>
 
   <export>
     <build_type>ament_python</build_type>

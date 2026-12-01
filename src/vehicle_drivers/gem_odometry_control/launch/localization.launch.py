@@ -34,7 +34,7 @@ def generate_launch_description():
         parameters=[config_path],
         remappings=[
             ('gps/fix', '/navsatfix'),
-            ('imu/data', '/imu'),
+            ('imu/data', '/imu/filtered'),  # NaN-free, from gnss_nan_filter
             ('odometry/filtered', '/odometry/filtered'),
             ('odometry/gps', '/odometry/gps'),
         ],

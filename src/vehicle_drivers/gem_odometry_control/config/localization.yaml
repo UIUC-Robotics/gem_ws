@@ -3,7 +3,8 @@
 # Fuses:
 #   - /wheel_odom   (nav_msgs/Odometry, twist-only, from wheel_odometry_node)
 #       -> forward velocity (vx)
-#   - /imu          (sensor_msgs/Imu, RAW Septentrio external-sensor gyro/accel,
+#   - /imu/filtered (sensor_msgs/Imu, RAW Septentrio external-sensor gyro/accel
+#                    with NaN frames dropped by gnss_nan_filter,
 #                    NOT /insnavgeod, which is already GPS-fused)
 #       -> yaw rate only (angular_velocity.z). We deliberately do NOT feed in
 #          the IMU orientation field here, since that field is itself derived
@@ -44,7 +45,7 @@ ekf_filter_node:
     odom0_relative: false
     odom0_queue_size: 10
 
-    imu0: /imu
+    imu0: /imu/filtered  # NaN-free /imu, republished by gnss_nan_filter
     imu0_config: [false, false, false,
                   false, false, false,
                   false, false, false,
