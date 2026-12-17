@@ -22,7 +22,7 @@ def generate_launch_description():
     pacmod_launch = IncludeLaunchDescription(
         XMLLaunchDescriptionSource(
             os.path.join(
-                get_package_share_directory('pacmod2'),
+                get_package_share_directory('basic_launch'),
                 'launch',
                 'pacmod2.launch.xml'
             )
